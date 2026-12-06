@@ -51,11 +51,12 @@
     fetch("/sample/health.json", { cache: "no-store" }).then((r) => r.json()),
   ]);
 
+  const params = new URLSearchParams(location.search);
   const bag = new Map();
   // Pre-fill persisted hardware settings so the full economics view renders
   // (the page gates on hw + start, exactly like a returning user).
   // ?onboard=1 skips the prefill to exercise the first-run state.
-  if (!new URLSearchParams(location.search).has("onboard")) {
+  if (!params.has("onboard")) {
     bag.set("roi_hw_cost", "5000");
     bag.set("roi_start_at", "2025-01-01");
     bag.set("roi_energy_price", "0.12");
@@ -65,6 +66,9 @@
   const ctx = {
     rest: async (path) => {
       (window.__rest_calls = window.__rest_calls || []).push(path);
+      // ?offline=1 simulates the backend being unreachable (M3 share-panel
+      // "无网络" state): every query rejects, like a dead gateway.
+      if (params.has("offline")) throw new Error("offline harness (simulated no-network)");
       await new Promise((r) => setTimeout(r, 250)); // let the refresh state be observable
       const p = path.split("?")[0];
       if (p === "/economics") return eco;

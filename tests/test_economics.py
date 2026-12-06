@@ -289,6 +289,29 @@ class EconomicsTest(unittest.TestCase):
         self.assertEqual(d["scope"], "all")
         self.assertEqual(d["gross_usd"], "1.500000")
 
+    def test_global_scope_skips_unreadable_store(self):
+        """Regression 2026-12-05: a 0-byte remnant state.db (deleted-profile
+        leftover that passes the identity-marker check) used to 500
+        scope=all via an uncaught sqlite3 error inside _collect_events.
+        Per DATA_CONTRACT §9a it must contribute zero and keep the rest."""
+        remnant = self.root / "profiles" / "remnant"
+        remnant.mkdir(parents=True)
+        (remnant / "state.db").write_bytes(b"")
+        d = self._eco(scope="all")
+        self.assertEqual(d["scope"], "all")
+        self.assertEqual(d["gross_usd"], "1.500000")  # unchanged: eco store only
+
+    def test_single_scope_unreadable_store_is_actionable_500(self):
+        """Explicit scope on an unreadable store: loud, actionable 500 —
+        never a silent zero, never a bare 'Internal Server Error'."""
+        remnant = self.root / "profiles" / "remnant"
+        remnant.mkdir(parents=True)
+        (remnant / "state.db").write_bytes(b"")
+        with self.assertRaises(Exception) as e:
+            self._eco(scope="remnant")
+        self.assertEqual(getattr(e.exception, "status_code", None), 500)
+        self.assertIn("unreadable store", getattr(e.exception, "detail", ""))
+
     # --- parameter errors ----------------------------------------------------
     def test_missing_hardware_cost_is_400(self):
         kw = dict(scope="eco", start_at="2025-01-01", tz="UTC")

@@ -408,8 +408,9 @@ def summarize_global(
     versions: set[str] = set()
     profiles: list[str] = []
     for name in iter_profiles(hermes_root):
-        conn = open_read_only(db_path(hermes_root, name))
+        conn = None
         try:
+            conn = open_read_only(db_path(hermes_root, name))
             p_audit: list[str] = []
             _probe_schema(conn, p_audit)
             v = _schema_version(conn)
@@ -426,8 +427,16 @@ def summarize_global(
                     _merge_day(tgt, day)
             profiles.append(name)
             audit.extend(f"[{name}] {note}" for note in p_audit)
+        except (SchemaError, sqlite3.Error, OSError) as e:
+            # DATA_CONTRACT §9a: a store that is empty, unreadable, or
+            # schema-drifted (e.g. a deleted profile's leftover 0-byte
+            # state.db) is a legitimate zero contribution — skip it with an
+            # audit note instead of sinking the whole machine-wide request.
+            audit.append(
+                f"[{name}] skipped: unreadable store ({type(e).__name__}: {e})")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
     if not profiles:
         audit.append("no local profiles with a session store found")
     elif not days:

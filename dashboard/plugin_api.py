@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -283,33 +284,44 @@ def _collect_events(
         p = ar.db_path(root, name)
         if not p.is_file():
             continue
-        with ar.open_read_only(p) as conn:
-            for row in ar.iter_sessions(conn, None, None):
-                if not _is_local(row, allow):
-                    continue
-                n_local += 1
-                bd = pr.price_model_usage(
-                    [(benchmark, {
-                        "input": row.input_tokens,
-                        "output": row.output_tokens,
-                        "cache_read": row.cache_read_tokens,
-                        "cache_write": row.cache_write_tokens,
-                        "reasoning": row.reasoning_tokens,
-                    })],
-                    snapshot,
-                )
-                if benchmark in bd.unknown_models:
-                    continue  # benchmark not in the card — stays unpriced
-                n_priced += 1
-                cost = bd.priced
-                if need_fx:
-                    if fx_table is None:
-                        raise HTTPException(500, "FX table unavailable")
-                    cost = fxc.to_usd(cost, snapshot.currency, fx_table)
-                if cost > 0:
-                    events.append(
-                        (datetime.fromtimestamp(row.started_at, tz=tzinfo), cost))
-                gross += cost
+        try:
+            with ar.open_read_only(p) as conn:
+                for row in ar.iter_sessions(conn, None, None):
+                    if not _is_local(row, allow):
+                        continue
+                    n_local += 1
+                    bd = pr.price_model_usage(
+                        [(benchmark, {
+                            "input": row.input_tokens,
+                            "output": row.output_tokens,
+                            "cache_read": row.cache_read_tokens,
+                            "cache_write": row.cache_write_tokens,
+                            "reasoning": row.reasoning_tokens,
+                        })],
+                        snapshot,
+                    )
+                    if benchmark in bd.unknown_models:
+                        continue  # benchmark not in the card — stays unpriced
+                    n_priced += 1
+                    cost = bd.priced
+                    if need_fx:
+                        if fx_table is None:
+                            raise HTTPException(500, "FX table unavailable")
+                        cost = fxc.to_usd(cost, snapshot.currency, fx_table)
+                    if cost > 0:
+                        events.append(
+                            (datetime.fromtimestamp(row.started_at, tz=tzinfo), cost))
+                    gross += cost
+        except (ar.SchemaError, sqlite3.Error, OSError) as e:
+            if scope != "all":
+                # Explicit scope: this store IS the request's subject — an
+                # unreadable one must surface as an actionable error, never
+                # as a silent zero.
+                raise HTTPException(
+                    500, f"unreadable store for profile {name!r}: {e}") from e
+            # DATA_CONTRACT §9a: in a global scope an unreadable store is a
+            # legitimate zero contribution — skip it, never sink the request.
+            continue
     return events, n_local, n_priced, gross
 
 

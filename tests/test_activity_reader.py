@@ -377,13 +377,46 @@ class GlobalAggregateTest(unittest.TestCase):
         self.assertEqual(s.profiles, [])
         self.assertTrue(any("no local profiles" in n for n in s.audit_notes))
 
+    def test_global_skips_unreadable_stores_with_note(self):
+        """Remnant/corrupt stores must not sink the machine-wide aggregate.
+
+        Regression (2026-12-05 incident): a deleted profile's leftover
+        0-byte state.db passes the identity-marker check but has no tables;
+        its SchemaError used to propagate and 500 the whole /summary
+        request. Per DATA_CONTRACT §9a an unreadable store is a legitimate
+        zero contribution — skip it, note it, keep the healthy stores.
+        """
+        remnant = self.root / "profiles" / "remnant"
+        remnant.mkdir(parents=True)
+        (remnant / "state.db").write_bytes(b"")  # 0 bytes: valid file, no tables
+        junk = self.root / "profiles" / "junk"
+        junk.mkdir(parents=True)
+        (junk / "state.db").write_bytes(b"x")  # not a database at all
+        s = ar.summarize_global(self.root, since=T0, until=T0 + DAY)
+        # Healthy stores still aggregate exactly; unreadable ones are skipped.
+        self.assertEqual(s.profiles, ["default", "demo"])
+        self.assertEqual(s.totals["sessions"], 7)
+        notes = "\n".join(s.audit_notes)
+        self.assertIn("[remnant] skipped", notes)
+        self.assertIn("[junk] skipped", notes)
+
+    def test_single_profile_unreadable_store_still_raises(self):
+        """Explicit single-profile scope keeps its loud failure (no silent 0)."""
+        stale = self.root / "profiles" / "stale-empty"
+        stale.mkdir(parents=True)
+        (stale / "state.db").write_bytes(b"")
+        with self.assertRaises(ar.SchemaError):
+            ar.summarize(self.root, "stale-empty")
+
 
 class LiveGlobalSmokeTest(unittest.TestCase):
     """P0 Q9 + D-001 (live): the machine-global aggregate against the real host.
 
     Structural assertions only — stable under live WAL writes:
     * every listed profile has a state.db file;
-    * the global rollup reads ALL stores without error (schema probe per store);
+    * the global rollup survives ANY store state: unreadable stores (empty,
+      corrupt, schema-drifted) are skipped with an audit note, never fatal
+      and never silent (DATA_CONTRACT §9a, 2026-12-05 incident);
     * an empty store (0 rows in range) is a valid contribution, not an error;
     * totals are non-negative; writes are refused on the live stores.
     Exact live counts drift under writes — see
@@ -404,7 +437,12 @@ class LiveGlobalSmokeTest(unittest.TestCase):
         now = time.time()
         s = ar.summarize_global(root, since=now - 86400, until=now)
         self.assertEqual(s.profile_name, "all")
-        self.assertEqual(s.profiles, profiles)
+        rolled_up = set(s.profiles or [])
+        self.assertLessEqual(rolled_up, set(profiles))
+        for name in set(profiles) - rolled_up:
+            self.assertTrue(
+                any(f"[{name}] skipped" in n for n in s.audit_notes),
+                f"profile {name!r} vanished from the rollup with no audit note")
         self.assertGreaterEqual(s.total_sessions, 0)
         for k, v in s.totals.items():
             self.assertGreaterEqual(v, 0, k)

@@ -375,7 +375,9 @@ _TIER_META = {
     TIER_SOON: "ALMOST THERE.",
     TIER_MODERATE: "STILL A LONG WAY. KEEP GRINDING.",
     TIER_FAR: "PAYBACK IS A DISTANT DREAM.",
-    TIER_UNKNOWN: "ONBOARDING — NOT ENOUGH HISTORY TO JUDGE.",
+    # Short on purpose (owner 2026-12-05): the old "ONBOARDING - NOT ENOUGH
+    # HISTORY TO JUDGE." wrapped to 4 lines on the IG share card.
+    TIER_UNKNOWN: "TOO EARLY TO TELL.",
 }
 
 # Bilingual verdict copy from the original design mockup (owner, 2026-11-05).
